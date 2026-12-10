@@ -1,0 +1,64 @@
+@tailwind base; @tailwind components; @tailwind utilities;
+body { margin: 0; background: #f4f8f6; font-family: "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; font-size: 14px; line-height: 1.5715; color: #1f2d26; }
+.cp-scroll-x { max-width: 100%; overflow-x: auto; }
+
+/* 連結（preflight 關閉，自訂連結用品牌色） */
+a:not(.ant-btn):not([class*="ant-"]) { color: #3f7d5d; text-decoration: none; }
+a:not(.ant-btn):not([class*="ant-"]):hover { text-decoration: underline; }
+
+/* 首頁多長者地圖的長者標記（姓名標籤＋彩色圓點）。以 CSS 變數 --c 帶入每位長者的顏色。 */
+.cp-pin-wrap { background: transparent; border: 0; }
+.cp-pin { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; pointer-events: auto; }
+.cp-label { background: #fff; color: #1f2937; border: 2px solid var(--c); border-radius: 999px; padding: 1px 9px; font-size: 13px; line-height: 1.5; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.cp-dot { width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.cp-active .cp-label { background: var(--c); color: #fff; font-weight: 600; font-size: 14px; padding: 2px 11px; }
+.cp-active .cp-dot { width: 20px; height: 20px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 30%, transparent), 0 1px 4px rgba(0,0,0,.4); }
+.cp-stale .cp-label { border-style: dashed; color: #6b7280; }
+.cp-stale .cp-dot { opacity: .6; }
+
+/* 手機版通知面板：固定在 Header 下方、左右各留 8px，避免超出螢幕 */
+.cp-bell-pop-m { position: fixed !important; left: 8px !important; right: 8px !important; top: 62px !important; width: auto !important; transform: none !important; padding-top: 0 !important; }
+.cp-bell-pop-m .ant-popover-inner { width: 100%; }
+
+/* 全站設計規格（Design Tokens），以「改期登記／熟悉地點」為基準：
+   頁面標題 16px／600（antd Card 標題）、區塊標題 14px／600、內文 14px、輔助說明 12–13px、統計數字 20–24px。
+   間距、圓角、框線統一在這裡調整，各頁面不要另外定義。 */
+:root {
+  --cp-gap-section: 16px; --cp-gap-card: 12px; --cp-pad-card: 16px; --cp-radius: 12px;
+  --cp-fs-title: 16px; --cp-fs-section: 14px; --cp-fs-name: 14px; --cp-fs-body: 14px; --cp-fs-aux: 13px; --cp-fs-stat: 22px;
+  --cp-border: #e3ede7; --cp-brand: #437c5c; --cp-shadow: 0 1px 2px rgba(31, 61, 45, .04); --cp-text: #1f2d26; --cp-muted: #6b7280;
+}
+.cp-page { display: flex; flex-direction: column; gap: var(--cp-gap-section); width: 100%; }
+.cp-sec-title { margin: 0; font-size: var(--cp-fs-section); font-weight: 600; color: var(--cp-text); line-height: 1.5; }
+.cp-aux { font-size: var(--cp-fs-aux); color: var(--cp-muted); line-height: 1.5; }
+.cp-surface { background: #fff; border: 1px solid var(--cp-border); border-radius: var(--cp-radius); box-shadow: var(--cp-shadow); }
+.cp-ecard { background: #fff; border: 1px solid var(--cp-border); border-radius: var(--cp-radius); box-shadow: var(--cp-shadow); padding: var(--cp-pad-card); min-width: 0; cursor: pointer; display: flex; flex-direction: column; gap: 10px; transition: box-shadow .15s, border-color .15s, background-color .15s; }
+.cp-ecard:hover { border-color: #b9d4c4; box-shadow: 0 4px 14px rgba(31, 61, 45, .09); }
+.cp-ecard:focus-visible { outline: 2px solid var(--cp-brand); outline-offset: 2px; }
+.cp-ecard[aria-pressed="true"] { border-color: var(--cp-brand); background: #f7fbf8; box-shadow: 0 0 0 2px #cfe3d7; }
+
+/* 新增照護對象的步驟列：手機寬度下四個步驟平均分配，不超出畫面 */
+.cp-steps .ant-steps-item { flex: 1 1 0 !important; min-width: 0; }
+.cp-steps .ant-steps-item-title { padding-inline-end: 0 !important; font-size: 13px; white-space: nowrap; }
+.cp-steps .ant-steps-item-container { width: 100%; }
+.cp-steps.ant-steps-label-vertical .ant-steps-item-content { width: 100% !important; margin-inline: 0 !important; }
+.cp-steps.ant-steps-label-vertical .ant-steps-item-icon { margin-inline-start: calc(50% - 12px) !important; }
+.cp-steps.ant-steps-label-vertical .ant-steps-item-tail { margin-inline-start: calc(50% + 20px) !important; width: calc(100% - 40px) !important; padding: 0 !important; }
+
+/* 異常通知：可展開列表 */
+.cp-notif-card { transition: box-shadow .15s, border-color .15s, background-color .15s; }
+.cp-notif-card:hover { border-color: #b9d4c4 !important; box-shadow: 0 3px 12px rgba(31, 61, 45, .08); }
+.cp-notif-head:focus-visible { outline: 2px solid var(--cp-brand); outline-offset: -2px; border-radius: 14px; }
+.cp-notif-detail { border-top: 1px dashed #e3ede7; margin-inline: 0; animation: cp-expand .22s ease-out; }
+@keyframes cp-expand { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .cp-notif-detail { animation: none; } }
+
+/* 即時定位／歷史軌跡 */
+.cp-date-select { width: 280px; }
+@media (max-width: 767px) { .cp-date-select { width: 100%; } }
+.cp-date-select .ant-select-selection-item { overflow: visible; text-overflow: clip; }
+.cp-recenter { position: absolute; right: 12px; top: 12px; z-index: 1000; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.cp-alert-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--cp-border); padding: 10px 4px; font-size: var(--cp-fs-body); cursor: pointer; transition: background-color .15s; }
+.cp-alert-row:hover { background: #f4f8f5; }
+.cp-alert-row:focus-visible { outline: 2px solid var(--cp-brand); outline-offset: -2px; }
+@media (max-width: 767px) { .cp-alert-row { flex-wrap: wrap; } .cp-alert-row .truncate { flex-basis: 100%; order: 3; white-space: normal; } }

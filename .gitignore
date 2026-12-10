@@ -1,0 +1,115 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# API 金鑰及環境設定
+api_key_local.py
+openai_api_key.txt
+.env
+.env.*
+*.key
+*.pem
+
+# 資料庫
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 開發備份
+backup_*/
+_backup_*/
+backups/
+*_backup_*
+migration_tests/
+GMM冷啟動/
+
+# 前端套件及建置產出
+node_modules/
+dist/
+
+# 已訓練模型（本機保留）
+models/*.pkl
+
+# 執行紀錄
+*.log
+
+# 保留重要模型訓練結果
+!train_real.log
+
+# 暫不公開未審查的資料與實驗成果
+data/
+docs/
+web/docs/
+
+# 資料庫截圖及舊版架構圖
+database_design/資料表欄位/
+database_design/*.png
+database_design/*.html
+database_design/*.svg
+
+# 內部開發紀錄
+project_history_專案歷程總整理.md
+長者照護系統_資料庫設計歷程.md
+Claude outputs/
+Graph/
+實驗/
+
+# 簡報、影片及暫存檔
+*.pptx
+*.ppt
+*.mp4
+~$*
+
+# 系統檔案
+desktop.ini
+Thumbs.db
+.DS_Store
+
+
+# 資料庫與敏感資料
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# API 金鑰
+api_key_local.py
+openai_api_key.txt
+.env
+.env.*
+*.key
+*.pem
+
+# 備份資料
+backup_*/
+_backup_*/
+backups/
+*_backup_*
+migration_tests/
+GMM冷啟動/
+
+# 暫存與套件
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+
+# 尚未完成敏感資訊審查的資料
+data/
+docs/
+web/docs/
+*.log
+
+# 影片
+*.mp4
