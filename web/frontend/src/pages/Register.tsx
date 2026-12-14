@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import AuthShell from './AuthShell'
 
 export default function Register() {
-  const { register } = useAuth()
+  const { register, config } = useAuth()
   const nav = useNavigate()
   const [form] = Form.useForm()
   const [busy, setBusy] = useState(false)
@@ -23,6 +23,12 @@ export default function Register() {
       else setError(e.message || '註冊失敗，請稍後再試')
     } finally { setBusy(false) }
   }
+
+  if (config && !config.registration_enabled) return (
+    <AuthShell title="建立家屬帳號" subtitle="註冊後可新增或綁定您要照護的長者" footer={<Link to="/login">返回登入</Link>}>
+      <Alert type="info" showIcon message="目前暫停開放註冊" description="如需帳號，請聯絡管理員。" />
+    </AuthShell>
+  )
 
   return (
     <AuthShell title="建立家屬帳號" subtitle="註冊後可新增或綁定您要照護的長者" footer={<>已經有帳號？<Link to="/login">返回登入</Link></>}>
