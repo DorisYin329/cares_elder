@@ -13,7 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCHEMA = HERE / "schema.sql"
 DEFAULT_DB = HERE / "care_platform.db"
-EXPECTED_TABLES = 18
+EXPECTED_TABLES = 22
 
 
 def create(db_path: Path) -> None:
