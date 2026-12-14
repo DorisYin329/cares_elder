@@ -14,7 +14,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const method = opts.method ?? 'GET'
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf
-  const r = await fetch('/api' + path, { method, headers, credentials: 'same-origin', body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined })
+  const r = await fetch(import.meta.env.BASE_URL + 'api' + path, { method, headers, credentials: 'same-origin', body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined })
   const j = await r.json().catch(() => ({}))
   if (r.status === 401 && !path.startsWith('/auth/login')) onUnauthorized?.()
   if (!r.ok) throw new ApiError(r.status, j.error || '請求失敗', j.field)
