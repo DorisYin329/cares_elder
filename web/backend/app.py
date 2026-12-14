@@ -1,6 +1,7 @@
 """CarePath 家屬端後端（Flask）。預設讀 data/cares_web.db（資料庫副本），環境變數 CARES_DB 可改指向正式庫。
 不修改既有 model/；帳號系統所需欄位／資料表見 database_design/migrations/001_accounts.sql。
-環境變數：CAREPATH_MODE=demo 才啟用快速身分登入（僅限 cares_web 複本）；CAREPATH_ENV=production 時 Cookie 加 Secure 並要求 HTTPS。"""
+環境變數：CAREPATH_MODE=demo 才啟用快速身分登入（僅限 cares_web 複本）；CAREPATH_ENV=production 時 Cookie 加 Secure 並要求 HTTPS；
+CAREPATH_REGISTRATION=closed 暫停開放註冊（CAREPATH_REGISTRATION_ALLOW＝關閉期間仍可註冊的 IP，逗號分隔）。"""
 import hmac, json, math, os, re, sqlite3, threading, time, urllib.parse, urllib.request, uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -49,7 +50,7 @@ def nominatim_geocode(q):
     return [{"label": d["display_name"], "lat": round(float(d["lat"]), 6), "lng": round(float(d["lon"]), 6)} for d in data]
 
 
-def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=None, data_mode=None):
+def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=None, data_mode=None, registration=None, registration_allow=None):
     app = Flask(__name__)
     app.config["DB"] = str(db_path or os.environ.get("CARES_DB") or HERE / "data" / "cares_web.db")
     # 資料模式：優先採明確設定（參數或環境變數 CAREPATH_DATA_MODE=demo|real）；未設定時才沿用舊規則（檔名含 cares_web → demo）
@@ -58,7 +59,11 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
     MODE = (mode or os.environ.get("CAREPATH_MODE") or "production").lower()
     PROD = (env or os.environ.get("CAREPATH_ENV") or "").lower() == "production"
     DEMO_LOGIN = MODE == "demo" and DATA_MODE == "demo"      # 展示快速登入只在展示模式＋展示用資料庫副本才存在
-    limiter = app.extensions["limiter"] = A.RateLimiter()
+    # 註冊開關：CAREPATH_REGISTRATION=closed 時暫停開放註冊；CAREPATH_REGISTRATION_ALLOW（逗號分隔 IP）在關閉期間仍可註冊
+    REG_OPEN = (registration or os.environ.get("CAREPATH_REGISTRATION") or "open").strip().lower() != "closed"
+    _ra = registration_allow if registration_allow is not None else (os.environ.get("CAREPATH_REGISTRATION_ALLOW") or "").split(",")
+    REG_ALLOW = {ip.strip() for ip in _ra if ip.strip()}
+    limiter =app.extensions["limiter"] = A.RateLimiter()
     GEOCODER = geocoder or (None if os.environ.get("CAREPATH_GEOCODER", "").lower() == "off" else nominatim_geocode)
 
     def db():
@@ -78,6 +83,9 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
 
     def client_ip():
         return request.remote_addr or "?"
+
+    def registration_open():
+        return REG_OPEN or client_ip() in REG_ALLOW
 
     def need_json():
         if not request.is_json: return err("請求格式錯誤", 415)
@@ -153,12 +161,13 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
 
     @app.get("/api/auth/config")
     def auth_config():
-        return jsonify({"mode": MODE, "demo_quick_login": DEMO_LOGIN, "registration_enabled": True, "forgot_password_enabled": False,
+        return jsonify({"mode": MODE, "demo_quick_login": DEMO_LOGIN, "registration_enabled": registration_open(), "forgot_password_enabled": False,
                         "email_verification_enabled": False, "policies_ready": False, **meta()})
 
     @app.post("/api/auth/register")
     def register():
         if (r := need_json()): return r
+        if not registration_open(): return err("目前暫停開放註冊，如需帳號請聯絡管理員", 403)
         if not limiter.check("register_ip", client_ip(), 10, 3600): return err("註冊嘗試次數過多，請稍後再試", 429)
         b = request.get_json(silent=True) or {}
         name = (b.get("name") or "").strip(); email = A.normalize_email(b.get("email")); phone = (b.get("phone") or "").strip() or None

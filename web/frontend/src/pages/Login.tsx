@@ -30,7 +30,7 @@ export default function Login() {
   const quick = async (id: string) => { setBusy(true); setError(''); try { await demoLogin(id); nav('/', { replace: true }) } catch (e: any) { setError(e.message) } finally { setBusy(false) } }
 
   return (
-    <AuthShell title="登入" subtitle="歡迎回來，請登入您的家屬帳號" footer={<>尚未有帳號？<Link to="/register">立即註冊</Link></>}>
+    <AuthShell title="登入" subtitle="歡迎回來，請登入您的家屬帳號" footer={config?.registration_enabled ? <>尚未有帳號？<Link to="/register">立即註冊</Link></> : config ? <>目前暫停開放註冊，如需帳號請聯絡管理員</> : null}>
       {st.registered && <Alert type="success" showIcon className="mb-4" message="註冊成功，請使用剛才的電子郵件與密碼登入" />}
       {error && <Alert type="error" showIcon className="mb-4" message={error} role="alert" />}
       <Form layout="vertical" requiredMark={false} onFinish={onFinish} initialValues={{ email: st.email ?? saved, remember: !!saved }} disabled={busy}>
