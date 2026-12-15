@@ -810,12 +810,19 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
         if not name or len(name) > 20: return jsonify({"error": "請輸入長者稱呼（最多 20 字）", "field": "display_name"}), 400
         if not rel or len(rel) > 10: return jsonify({"error": "請輸入您與長者的關係（最多 10 字）", "field": "relationship"}), 400
         age = b.get("age")
-        if not isinstance(age, int) or isinstance(age, bool) or not 65 <= age <= 120: return jsonify({"error": "目前系統以 65 歲以上長者為對象，年齡需介於 65～120", "field": "age"}), 400
+        if not isinstance(age, int) or isinstance(age, bool) or not 18 <= age <= 120: return jsonify({"error": "年齡需介於 18～120 歲", "field": "age"}), 400
         if b.get("gender") not in ("男", "女"): return jsonify({"error": "請選擇性別", "field": "gender"}), 400
         lat, lng = b.get("home_lat"), b.get("home_lng")
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lng)) or not (-90 <= lat <= 90 and -180 <= lng <= 180):
             return jsonify({"error": "請在地圖上選擇住家位置", "field": "home"}), 400
-        bracket = "65-74歲" if age <= 74 else "75-84歲" if age <= 84 else "85歲以上"
+        bracket = (
+            "40-44歲" if age <= 44
+            else "45-64歲" if age <= 64
+            else "65-74歲" if age <= 74
+            else "75-84歲" if age <= 84
+            else "85歲以上"
+        )
+
         d = db()
         d.execute("BEGIN IMMEDIATE")
         try:
@@ -828,6 +835,120 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
         except Exception:
             d.rollback(); raise
         return jsonify({"ok": True, "elder": {"id": code, "name": name, "age": age, "gender": b["gender"], "relationship": rel, "is_primary": True, "status": "使用中"}}), 201
+
+    @app.patch("/api/elders/<code>/profile")
+    @elder_auth
+    def elder_update_profile(code):
+        """僅主要聯絡人可修改長者基本資料。"""
+
+        # 1. 驗證主要聯絡人權限
+        if not g.elder["is_primary"]:
+            return err("僅主要聯絡人可修改長者基本資料", 403)
+
+        # 2. 取得請求資料
+        b = request.get_json(silent=True)
+
+        if not isinstance(b, dict):
+            return err("資料格式錯誤", 400)
+
+        # 3. 限制允許修改的欄位
+        allowed_fields = {"display_name", "age", "gender"}
+
+        if set(b.keys()) - allowed_fields:
+            return err("包含不允許修改的欄位", 400)
+
+        # 4. 驗證長者稱呼
+        name = b.get("display_name")
+
+        if not isinstance(name, str):
+            return err("請輸入長者稱呼", 400)
+
+        name = name.strip()
+
+        if not name or len(name) > 20:
+            return jsonify({
+                "error": "請輸入長者稱呼（最多 20 字）",
+                "field": "display_name"
+            }), 400
+
+        # 5. 驗證年齡
+        age = b.get("age")
+
+        if (
+            not isinstance(age, int)
+            or isinstance(age, bool)
+            or not 40 <= age <= 120
+        ):
+            return jsonify({
+                "error": "年齡需介於 40～120 歲",
+                "field": "age"
+            }), 400
+
+        # 6. 驗證性別
+        gender = b.get("gender")
+
+        if gender not in ("男", "女"):
+            return jsonify({
+                "error": "請選擇性別",
+                "field": "gender"
+            }), 400
+
+        # 7. 同步更新年齡區間
+        bracket = (
+            "40-44歲" if age <= 44
+            else "45-64歲" if age <= 64
+            else "65-74歲" if age <= 74
+            else "75-84歲" if age <= 84
+            else "85歲以上"
+        )
+
+        # 8. 更新資料庫
+        d = db()
+
+        try:
+            d.execute("BEGIN IMMEDIATE")
+
+            result = d.execute("""
+                UPDATE elders
+                SET display_name = ?,
+                    age = ?,
+                    age_bracket = ?,
+                    gender = ?
+                WHERE elder_id = ?
+                AND status = '使用中'
+                AND EXISTS (
+                    SELECT 1
+                    FROM family f
+                    WHERE f.elder_id = elders.elder_id
+                    AND f.member_id = ?
+                    AND f.is_primary = 1
+                )
+            """, (
+                name,
+                age,
+                bracket,
+                gender,
+                g.elder["elder_id"],
+                g.member_id
+            ))
+
+            if result.rowcount != 1:
+                d.rollback()
+                return err("目前無權限修改此長者資料", 403)
+
+            updated = link(code)
+            d.commit()
+
+        except Exception:
+            d.rollback()
+            raise
+
+        # 9. 回傳更新後的資料
+        return jsonify({
+            "ok": True,
+            "message": "長者基本資料已更新",
+            "elder": elder_json(updated)
+        })
 
     @app.post("/api/elders/<code>/invites")
     @elder_auth

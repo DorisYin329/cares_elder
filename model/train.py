@@ -499,6 +499,10 @@ def count_normal_days(dataframe: pd.DataFrame) -> int:
     )
 
 
+class ObservationPeriodError(ValueError):
+    """尚未具備適用的分析基準，需繼續累積個人資料。"""
+    pass
+
 def train_user_model(
     elder_id: str,
     user_dataframe: pd.DataFrame,
@@ -571,14 +575,40 @@ def train_user_model(
 
     if normal_days < COLD_START_MIN_NORMAL_DAYS:
 
+        # 目前高齡族群基準不適用於40～64歲照護對象
+        supported_brackets = {
+            "65-74歲",
+            "75-84歲",
+            "85歲以上",
+        }
+
+        if (
+            "age_bracket" not in user_dataframe.columns
+            or not user_dataframe["age_bracket"]
+            .isin(supported_brackets).all()
+        ):
+            raise ObservationPeriodError(
+                f"目前累積 {normal_days}/"
+                f"{COLD_START_MIN_NORMAL_DAYS} 個有效正常日，"
+                "尚無適用的族群基準，繼續觀察生活習慣。"
+            )
+
         type_profile = get_type_priority(elder_id)
 
         if type_profile is not None:
-            print(
-                f"{elder_id} 目前累積 {normal_days} 個正常日，"
-                f"尚未達到 {COLD_START_MIN_NORMAL_DAYS} 天，"
-                "繼續使用冷啟動分析。"
-            )
+            from population_profiles import POPULATION_RANGES
+
+            primary_type = type_profile.get("primary_type")
+
+            # 主要生活型態尚未建立正式族群基準
+            if primary_type not in POPULATION_RANGES:
+                raise ObservationPeriodError(
+                    f"主要生活型態「{primary_type}」"
+                    "尚無適用的族群基準，"
+                    f"目前累積 {normal_days}/"
+                    f"{COLD_START_MIN_NORMAL_DAYS} 個有效正常日，"
+                    "繼續觀察生活習慣。"
+                )
 
             return _score_cold_start(
                 elder_id,
@@ -745,6 +775,8 @@ def main() -> None:
 
     all_results = []
     all_validation_results = []
+    observing_elders = []
+    failed_elders = []
 
     for elder_id, user_dataframe in dataframe.groupby(
         "elder_id"
@@ -765,11 +797,30 @@ def main() -> None:
             if validation_result is not None:
                 all_validation_results.append(validation_result)
 
+        except ObservationPeriodError as error:
+            observing_elders.append(str(elder_id))
+            print(f"\n{elder_id} 生活習慣觀察中：{error}")
+            continue
+
         except ValueError as error:
+            failed_elders.append(str(elder_id))
             print(f"\n{elder_id} 訓練失敗：{error}")
 
+    print("\n" + "=" * 60)
+    print("本次分析執行統計")
+    print("=" * 60)
+    print(f"完成分析：{len(all_results)} 位")
+    print(f"生活習慣觀察中：{len(observing_elders)} 位")
+    print(f"訓練失敗：{len(failed_elders)} 位")
+
+    if observing_elders:
+        print(f"觀察中名單：{', '.join(observing_elders)}")
+
+    if failed_elders:
+        print(f"失敗名單：{', '.join(failed_elders)}")
+
     if not all_results:
-        print("沒有任何模型訓練成功。")
+        print("本次沒有可輸出的分析結果，保留既有模型及分析紀錄。")
         return
 
     combined_results = pd.concat(

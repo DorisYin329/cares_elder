@@ -151,57 +151,181 @@ def existing_candidates(conn) -> list[dict]:
 
 def build_prompts(conn, answers: dict) -> tuple[str, str]:
     I, _, _ = _modules()
+
     system = I.SYSTEM_PROMPT.format(
         type_descriptions=I.build_type_descriptions_block(),
-        existing_candidate_types=I.build_existing_candidate_types_block(existing_candidates(conn)))
+        existing_candidate_types="本次訪談請獨立辨識生活型態，不參考歷史候選名稱。"
+    )
+
     return system, I.build_interview_prompt(answers)
 
 
+
 def check_result(raw) -> dict:
-    """驗證 LLM 回傳；不修正內容（修正等於替 LLM 做判斷），不合格就拒絕。"""
+    """驗證 LLM 回傳的生活型態及權重。"""
+    import math
+
     I, _, T = _modules()
     from population_profiles import TYPE_NAMES
+
     if not isinstance(raw, dict):
         raise ResultInvalid("回傳不是物件")
-    
+
+    is_new = raw.get("is_new_type_candidate")
+
     tp = raw.get("type_priority")
 
     if not isinstance(tp, list):
         raise ResultInvalid("型態清單格式錯誤")
 
-    if not tp and raw.get("is_new_type_candidate") is not True:
-        raise ResultInvalid("沒有任何型態")
-    
-    items, seen = [], set()
+    if not 1 <= len(tp) <= 3:
+        raise ResultInvalid("型態數量必須介於 1～3 個")
+
+    formal_types = set(TYPE_NAMES)
+    unknown_types = set()
+
+    # 複製資料，避免直接修改原始 LLM 回傳
+    tp = [dict(it) if isinstance(it, dict) else it for it in tp]
+
     for it in tp:
         if not isinstance(it, dict):
             raise ResultInvalid("型態格式錯誤")
-        t, w = it.get("type"), it.get("weight")
-        if t not in TYPE_NAMES:
-            raise ResultInvalid("出現不屬於既有型態的名稱")
-        if isinstance(w, bool) or not isinstance(w, (int, float)) or w <= 0:
-            raise ResultInvalid("權重不是正數")
+
+        t = it.get("type")
+
+        if not isinstance(t, str) or not t.strip():
+            raise ResultInvalid("型態名稱格式錯誤")
+
+        t = t.strip()
+        it["type"] = t
+
+        if t not in formal_types:
+            unknown_types.add(t)
+
+    # 目前資料庫僅支援一個新候選型態
+    if len(unknown_types) > 1:
+        raise ResultInvalid("出現多個未知候選型態")
+
+    # 由實際型態名稱判斷是否為新型態
+    is_new = bool(unknown_types)
+    name = ""
+
+    if is_new:
+        original_name = next(iter(unknown_types))
+
+        name = original_name.replace(
+            "（待審）", ""
+        ).replace(
+            "(待審)", ""
+        ).strip()
+
+        if (
+            not name
+            or name in GENERIC_NAMES
+            or name in formal_types
+            or not name.endswith("型")
+            or len(name + "（待審）") > 40
+        ):
+            raise ResultInvalid("候選型態名稱不完整")
+
+        name += "（待審）"
+
+        for it in tp:
+            if it["type"] == original_name:
+                it["type"] = name
+
+    # LLM 宣告有新型態，卻沒有提供對應權重
+    # 不自行補造型態及權重
+    elif raw.get("is_new_type_candidate") is True or raw.get(
+        "candidate_type_name"
+    ):
+        raise ResultInvalid("候選型態未納入權重分配")
+
+    allowed_types = set(formal_types)
+
+    if is_new:
+        allowed_types.add(name)
+
+    print(
+        "[Python 新型態旗標]", is_new,
+        flush=True
+    )
+
+    print(
+        "[Python 候選型態名稱]", name,
+        flush=True
+    )
+
+    items = []
+    seen = set()
+
+    for it in tp:
+        if not isinstance(it, dict):
+            raise ResultInvalid("型態格式錯誤")
+
+        t = it.get("type")
+        w = it.get("weight")
+
+        if not isinstance(t, str):
+            raise ResultInvalid("型態名稱格式錯誤")
+
+        if t not in allowed_types:
+            if not is_new:
+                raise ResultInvalid(
+                    f"型態「{t}」不屬於正式既有型態，"
+                    "但 is_new_type_candidate 為 false"
+                )
+
+            raise ResultInvalid(
+                f"型態「{t}」與候選型態名稱不一致"
+            )
+
+        if (
+            isinstance(w, bool)
+            or not isinstance(w, (int, float))
+            or not math.isfinite(w)
+            or not 0.001 <= w <= 1
+        ):
+            raise ResultInvalid("型態權重不合法")
+
         if t in seen:
             raise ResultInvalid("型態重複")
+
         seen.add(t)
-        items.append({"type": t, "weight": float(w)})
-    if len(items) > 3:
-        raise ResultInvalid("型態超過 3 個")
-    is_new = raw.get("is_new_type_candidate")
-    if not isinstance(is_new, bool):
-        raise ResultInvalid("is_new_type_candidate 不是布林值")
-    name = str(raw.get("candidate_type_name") or "").strip()[:40]
-    if is_new and name in GENERIC_NAMES:
-        name = "未命名型態（待審）"
-    if not is_new:
-        name = ""
-    obs = str(raw.get("new_type_observation") or "").strip()[:500]
+
+        items.append({
+            "type": t,
+            "weight": float(w),
+        })
+
+    if is_new and name not in seen:
+        raise ResultInvalid("候選型態未納入權重分配")
+
+    total = sum(item["weight"] for item in items)
+
+    if not math.isclose(total, 1.0, abs_tol=0.001):
+        raise ResultInvalid("型態權重加總必須為 1")
+
+    obs = str(
+        raw.get("new_type_observation") or ""
+    ).strip()[:500]
+
     prof = raw.get("personal_cold_start_profile")
+
     if not isinstance(prof, dict):
         prof = None
-    return {"type_profile": T.make_type_profile(items), "is_new_type_candidate": is_new,
-            "candidate_type_name": name, "new_type_observation": obs,
-            "personal_cold_start_profile": prof, "reasoning": str(raw.get("reasoning") or "").strip()[:300]}
+
+    return {
+        "type_profile": T.make_type_profile(items),
+        "is_new_type_candidate": is_new,
+        "candidate_type_name": name,
+        "new_type_observation": obs,
+        "personal_cold_start_profile": prof,
+        "reasoning": str(
+            raw.get("reasoning") or ""
+        ).strip()[:300],
+    }
+
 
 
 
@@ -233,6 +357,11 @@ def classify(conn, answers: dict, caller=None) -> dict:
                   raw.get("is_new_type_candidate"), flush=True)
 
         result = check_result(raw)
+        print(
+            "[LLM 正規化後型態]",
+            result["type_profile"],
+            flush=True
+        )
         print("[LLM 驗證成功]", flush=True)
         return result
 
@@ -244,6 +373,7 @@ def classify(conn, answers: dict, caller=None) -> dict:
 
 def save(conn, elder_uuid: str, cls: dict, answers: dict, ts: str, today: str) -> None:
     f = cls["type_profile"]
+    print("[DB 準備儲存型態]", f, flush=True)
     prof = cls["personal_cold_start_profile"]
     conn.execute(
         """INSERT INTO elder_type_profile (elder_id, primary_type, primary_weight, secondary_type_1, secondary_weight_1,

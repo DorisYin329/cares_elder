@@ -60,7 +60,27 @@ function CreateWizard() {
           <Form form={form} layout="vertical" requiredMark={false} disabled={!!created}>
             <Form.Item name="display_name" label="長者稱呼" rules={[{ required: true, whitespace: true, message: '請輸入稱呼' }, { max: 20 }]}><Input placeholder="例：王奶奶" style={{ maxWidth: 360 }} /></Form.Item>
             <div className="flex gap-x-6 flex-wrap">
-              <Form.Item name="age" label="年齡" rules={[{ required: true, message: '請輸入年齡' }, { type: 'number', min: 65, max: 120, message: '目前系統以 65 歲以上長者為對象' }]}><InputNumber min={65} max={120} style={{ width: 140 }} /></Form.Item>
+              <Form.Item name="age" label="年齡"
+                rules={[
+                  {
+                    required: true,
+                    message: '請輸入年齡',
+                  },
+                  {
+                    type: 'integer',
+                    min: 40,
+                    max: 120,
+                    message: '年齡需介於 40～120 歲',
+                  },
+                ]}
+>
+                <InputNumber
+                  min={40}
+                  max={120}
+                  precision={0}
+                  style={{ width: 140 }}
+                />
+              </Form.Item>
               <Form.Item name="gender" label="性別" rules={[{ required: true, message: '請選擇性別' }]}><Radio.Group options={['女', '男']} optionType="button" /></Form.Item>
             </div>
             <Form.Item name="relationship" label="您與長者的關係" rules={[{ required: true, whitespace: true, message: '請輸入關係' }, { max: 10 }]}><Input placeholder="例：女兒" style={{ width: 200 }} /></Form.Item>

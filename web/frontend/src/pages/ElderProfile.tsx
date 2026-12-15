@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Descriptions, Empty, Grid, Input, Modal, Result, Spin, Tabs, Tag, message } from 'antd'
-import { ArrowLeftOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Descriptions, Empty, Grid, Input, InputNumber, Select, Modal, Result, Spin, Tabs, Tag, message } from 'antd'
+import { ArrowLeftOutlined, EditOutlined } from '@ant-design/icons'
 import { CircleMarker, MapContainer, TileLayer, Tooltip } from 'react-leaflet'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
@@ -23,6 +23,13 @@ export default function ElderProfile() {
   const [family, setFamily] = useState<any[] | null>(null)
   const [home, setHome] = useState<{ lat: number; lng: number } | null>(null)
 
+  // 長者基本資料編輯
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editAge, setEditAge] = useState<number | null>(null)
+  const [editGender, setEditGender] = useState('')
+
   const [busyCare, setBusyCare] = useState(false)
   const [delOpen, setDelOpen] = useState(false)
   const [delName, setDelName] = useState('')
@@ -37,7 +44,83 @@ export default function ElderProfile() {
       api(`/elders/${id}/location/latest`).then(l => setHome(l.home ?? null)).catch(() => setHome(null))
     }).catch(() => setRow(null))
   }
-  useEffect(() => { load() }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setEditingProfile(false)
+    load()
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 開始編輯長者基本資料
+  const startEditProfile = () => {
+    if (!row || !row.is_primary || row.status !== '使用中') return
+
+    setEditName(row.name)
+    setEditAge(row.age)
+    setEditGender(row.gender)
+    setEditingProfile(true)
+  }
+
+  // 取消編輯
+  const cancelEditProfile = () => {
+    setEditingProfile(false)
+  }
+
+  // 儲存長者基本資料
+  const saveProfile = async () => {
+    if (!row || !row.is_primary || savingProfile) return
+
+    const name = editName.trim()
+
+    if (!name || name.length > 20) {
+      message.warning('請輸入長者稱呼（最多 20 字）')
+      return
+    }
+
+    if (
+      editAge === null ||
+      !Number.isInteger(editAge) ||
+      editAge < 40 ||
+      editAge > 120
+    ) {
+      message.warning('年齡需介於 40～120 歲')
+      return
+    }
+
+    if (!['男', '女'].includes(editGender)) {
+      message.warning('請選擇性別')
+      return
+    }
+
+    setSavingProfile(true)
+
+    try {
+      await api(`/elders/${id}/profile`, {
+        method: 'PATCH',
+        body: {
+          display_name: name,
+          age: editAge,
+          gender: editGender,
+        },
+      })
+
+      setRow(prev => prev ? {
+        ...prev,
+        name,
+        age: editAge,
+        gender: editGender,
+      } : prev)
+
+      setEditingProfile(false)
+      message.success('長者基本資料已更新')
+
+      await refresh()
+      await load(true)
+
+    } catch (e: any) {
+      message.error(e.message || '更新失敗，請稍後再試')
+    } finally {
+      setSavingProfile(false)
+    }
+  }
 
   const careCall = async (path: string, ok: string) => {
     setBusyCare(true)
@@ -83,16 +166,148 @@ export default function ElderProfile() {
   const basic = (
     <div className="flex flex-col" style={{ gap: 'var(--cp-gap-card)' }}>
       <div className="cp-surface" style={{ padding: 'var(--cp-pad-card)' }}>
-        <h3 className="mt-0" style={{ fontSize: 'var(--cp-fs-section)' }}>長者基本資料</h3>
-        <Descriptions column={{ xs: 1, md: 2 }} size="middle" labelStyle={{ color: '#8c8c8c' }}>
-          <Descriptions.Item label="稱呼">{row.name}</Descriptions.Item>
-          <Descriptions.Item label="年齡">{row.age} 歲</Descriptions.Item>
-          <Descriptions.Item label="性別">{row.gender}</Descriptions.Item>
-          <Descriptions.Item label="照護狀態"><Tag color={row.status === '使用中' ? 'green' : 'default'} style={{ marginInlineEnd: 0 }}>{row.status === '使用中' ? '照護中' : '已結束照護'}</Tag></Descriptions.Item>
-          <Descriptions.Item label="我與長者的關係">{row.relationship}{row.is_primary && <Tag color="blue" className="ml-2" style={{ marginInlineEnd: 0 }}>主要聯絡人</Tag>}</Descriptions.Item>
-          <Descriptions.Item label="綁定家屬">{row.family_count} 位</Descriptions.Item>
+        
+        <div
+          className="flex items-center justify-between"
+          style={{ marginBottom: 16, gap: 12 }}
+        >
+          <h3
+            className="m-0"
+            style={{ fontSize: 'var(--cp-fs-section)' }}
+          >
+            長者基本資料
+          </h3>
+
+          {row.is_primary &&
+            row.status === '使用中' &&
+            !editingProfile && (
+              <Button
+                icon={<EditOutlined />}
+                onClick={startEditProfile}
+              >
+                編輯資料
+              </Button>
+            )}
+        </div>
+
+        <Descriptions
+          column={{ xs: 1, md: 2 }}
+          size="middle"
+          labelStyle={{ color: '#8c8c8c' }}
+        >
+          <Descriptions.Item label="稱呼">
+            {editingProfile ? (
+              <Input
+                value={editName}
+                maxLength={20}
+                placeholder="請輸入長者稱呼"
+                disabled={savingProfile}
+                onChange={e => setEditName(e.target.value)}
+                style={{ width: '100%', maxWidth: 240 }}
+              />
+            ) : (
+              row.name
+            )}
+          </Descriptions.Item>
+
+          <Descriptions.Item label="年齡">
+            {editingProfile ? (
+              <InputNumber
+                value={editAge}
+                min={40}
+                max={120}
+                precision={0}
+                disabled={savingProfile}
+                onChange={value => setEditAge(value)}
+                addonAfter="歲"
+                style={{ width: 140 }}
+              />
+            ) : (
+              `${row.age} 歲`
+            )}
+          </Descriptions.Item>
+
+          <Descriptions.Item label="性別">
+            {editingProfile ? (
+              <Select
+                value={editGender}
+                disabled={savingProfile}
+                onChange={value => setEditGender(value)}
+                style={{ width: 140 }}
+                options={[
+                  { label: '男', value: '男' },
+                  { label: '女', value: '女' },
+                ]}
+              />
+            ) : (
+              row.gender
+            )}
+          </Descriptions.Item>
+
+          <Descriptions.Item label="照護狀態">
+            <Tag
+              color={row.status === '使用中' ? 'green' : 'default'}
+              style={{ marginInlineEnd: 0 }}
+            >
+              {row.status === '使用中'
+                ? '照護中'
+                : '已結束照護'}
+            </Tag>
+          </Descriptions.Item>
+
+          <Descriptions.Item label="我與長者的關係">
+            {row.relationship}
+            {row.is_primary && (
+              <Tag
+                color="blue"
+                className="ml-2"
+                style={{ marginInlineEnd: 0 }}
+              >
+                主要聯絡人
+              </Tag>
+            )}
+          </Descriptions.Item>
+
+          <Descriptions.Item label="綁定家屬">
+            {row.family_count} 位
+          </Descriptions.Item>
         </Descriptions>
-        <Alert type="info" showIcon className="mt-2" message="基本資料目前僅供檢視，線上修改功能尚未開放。" />
+
+        {editingProfile ? (
+          <div
+            className="flex justify-end"
+            style={{ gap: 8, marginTop: 16 }}
+          >
+            <Button
+              disabled={savingProfile}
+              onClick={cancelEditProfile}
+            >
+              取消
+            </Button>
+
+            <Button
+              type="primary"
+              loading={savingProfile}
+              onClick={saveProfile}
+            >
+              儲存變更
+            </Button>
+          </div>
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            className="mt-2"
+            message={
+              row.status !== '使用中'
+                ? '目前已結束照護，基本資料僅供檢視。'
+                : row.is_primary
+                  ? '您為主要聯絡人，可編輯長者基本資料。'
+                  : '僅主要聯絡人可修改長者基本資料。'
+            }
+          />
+        )}
+
       </div>
       <div className="cp-surface" style={{ padding: 'var(--cp-pad-card)' }}>
         <h3 className="mt-0" style={{ fontSize: 'var(--cp-fs-section)' }}>住家位置</h3>

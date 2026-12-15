@@ -57,8 +57,29 @@ def classify_with_population_model(features_dataframe: pd.DataFrame, bundle: dic
     回傳：原始資料 + 異常分數(anomaly_score) + 最終判定結果(predicted_label)。
     """
 
+
+    supported_brackets = {
+        "65-74歲",
+        "75-84歲",
+        "85歲以上",
+    }
+
+    if "age_bracket" not in features_dataframe.columns:
+        raise ValueError("缺少年齡區間欄位")
+
+    unsupported = ~features_dataframe["age_bracket"].isin(
+        supported_brackets
+    )
+
+    if unsupported.any():
+        raise ValueError(
+            "目前族群模型僅適用於65歲以上照護對象，"
+            "其他年齡區間需使用個人化分析流程"
+        )
+
     result = features_dataframe.copy()
     encoded = encode_demographics(features_dataframe)
+    
     scaled = bundle["scaler"].transform(encoded[bundle["feature_columns"]])
     scores = bundle["model"].score_samples(scaled)
 

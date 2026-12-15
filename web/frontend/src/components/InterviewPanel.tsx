@@ -43,6 +43,20 @@ export default function InterviewPanel({ elderId, wizard = false, onSubmitted, o
   if (!data) return <div className="flex justify-center" style={{ padding: 32 }}><Spin /></div>
 
   const profile: Profile | null = data.profile
+
+  const cleanTypeName = (name: string) =>
+    name.replace(/（待審）|\(待審\)/g, '').trim()
+
+  const primaryType = cleanTypeName(
+    profile?.types[0]?.type ||
+    profile?.candidate_type_name ||
+    '個人生活型態'
+  )
+
+  const secondaryTypes = (profile?.types ?? [])
+    .slice(1)
+    .map(t => cleanTypeName(t.type))
+  
   const filled = Object.values(answers).filter(v => v && v.trim()).length
   const showForm = data.can_edit && (!data.completed || editing)
   const labelOf = (k: string) => data.questions.find((q: any) => q.key === k)?.question ?? k
@@ -73,9 +87,9 @@ export default function InterviewPanel({ elderId, wizard = false, onSubmitted, o
       
       {data.completed && profile && !editing && (
         <>
-          <div
-            className="rounded-lg border border-green-200 bg-green-50 p-4"
-          >
+          
+          <div className="rounded-lg border border-green-200 bg-green-50 p-4">
+
             <div
               className="text-sm font-medium"
               style={{ color: '#559a73' }}
@@ -89,55 +103,26 @@ export default function InterviewPanel({ elderId, wizard = false, onSubmitted, o
               className="mt-2 text-xl font-semibold"
               style={{ color: '#437c5c' }}
             >
-              {profile.is_new_type_candidate
-                ? (profile.candidate_type_name || '個人生活型態')
-                    .replace(/（待審）|\(待審\)/g, '')
-                    .trim()
-                : profile.types[0]?.type || '個人生活型態'}
+              {primaryType}
             </div>
 
-            {profile.is_new_type_candidate &&
-              profile.new_type_observation && (
-                <>
-                  <div className="mt-4 text-sm font-medium">
-                    日常生活習慣
-                  </div>
-
-                  <div
-                    className="mt-1 text-sm text-gray-600"
-                    style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}
-                  >
-                    {profile.new_type_observation
-                      .replace(/與既有五種型態存在明顯差異/g, '')
-                      .replace(/無明確契合現有五種型態的特徵/g, '')
-                      .replace(/與其他既有型態存在明顯差異/g, '')
-                      .replace(/故標記為新型態候選/g, '')
-                      .replace(/，。/g, '。')
-                      .replace(/，，/g, '，')
-                      .trim()}
-                  </div>
-                </>
-              )}
-
-            {!profile.is_new_type_candidate &&
-              profile.types.length > 1 && (
-                <div className="mt-3 text-sm text-gray-600">
-                  其他生活習慣：
-                  {profile.types
-                    .slice(1)
-                    .map(t => t.type)
-                    .join('、')}
-                </div>
-              )}
+            {secondaryTypes.length > 0 && (
+              <div className="mt-3 text-sm text-gray-600">
+                其他生活習慣：
+                {secondaryTypes.join('、')}
+              </div>
+            )}
 
             <div
               className="mt-4 pt-3 border-t border-green-200 text-sm"
               style={{ color: '#648373', lineHeight: 1.8 }}
             >
-              系統將持續了解長者的日常活動，
-              逐步建立更符合個人生活習慣的照護方式。
+              系統將持續了解日常作息，
+              逐步掌握個人生活習慣。
             </div>
+
           </div>
+
 
           <div className="text-gray-400 text-xs">
             分析更新時間：
