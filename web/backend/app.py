@@ -810,7 +810,7 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
         if not name or len(name) > 20: return jsonify({"error": "請輸入長者稱呼（最多 20 字）", "field": "display_name"}), 400
         if not rel or len(rel) > 10: return jsonify({"error": "請輸入您與長者的關係（最多 10 字）", "field": "relationship"}), 400
         age = b.get("age")
-        if not isinstance(age, int) or isinstance(age, bool) or not 18 <= age <= 120: return jsonify({"error": "年齡需介於 18～120 歲", "field": "age"}), 400
+        if not isinstance(age, int) or isinstance(age, bool) or not 40 <= age <= 120: return jsonify({"error": "年齡需介於 40～120 歲", "field": "age"}), 400
         if b.get("gender") not in ("男", "女"): return jsonify({"error": "請選擇性別", "field": "gender"}), 400
         lat, lng = b.get("home_lat"), b.get("home_lng")
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lng)) or not (-90 <= lat <= 90 and -180 <= lng <= 180):
