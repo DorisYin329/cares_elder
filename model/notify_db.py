@@ -127,9 +127,13 @@ def _blank(v) -> bool:
     return v is None or (isinstance(v, float) and v != v) or v == ""
 
 
-def write_batch_notifications(df: pd.DataFrame, path: Path | None = None, replace: bool = False) -> dict:
+def write_batch_notifications(df: pd.DataFrame, path: Path | None = None, replace: bool = False ,include_realtime: bool = True) -> dict:
     """依每日判斷結果寫入 notifications，回傳統計。df 欄位同 train.py 的結果表。"""
-    stats = {"即時通知": write_realtime_notifications(path)}      # 先確保即時警示的通知已存在，更正通知才有原通知可指
+    stats = {"即時通知": write_realtime_notifications(path
+             if include_realtime
+             else {}
+             )
+    }      # 先確保即時警示的通知已存在，更正通知才有原通知可指
     conn = connect(path)
     conn.create_function("uuid7", 0, _uuid7)
     code2id = dict(conn.execute("SELECT display_code, elder_id FROM elders"))

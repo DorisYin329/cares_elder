@@ -218,7 +218,22 @@ def _score_dataframe(
     )
     result_dataframe["anomaly_score"] = anomaly_scores
 
-    z_scores_all = compute_feature_zscores(features, normal_stats)
+    # 安全硬規則獨立於 GMM 預測結果
+    safety_mask = (
+     (result_dataframe["unknown_location_count"] > 0)
+     | (
+         result_dataframe["departure_hour"]
+         < LATE_NIGHT_HOUR
+     )
+    )
+
+    result_dataframe.loc[
+        safety_mask, "predicted_label"
+    ] = "abnormal"
+
+    z_scores_all = compute_feature_zscores(
+        features, normal_stats
+    )
 
     # 連續異常天數：要用日期順序算「連續」，所以在這裡先算好，跟單日的
     # reason／risk_level分開處理——這一層只看predicted_label的連續模式，
@@ -254,7 +269,34 @@ def _score_dataframe(
         is_registered = reschedule_key in registered_reschedules
         registered_info = registered_reschedules.get(reschedule_key) if is_registered else None
 
-        if row["predicted_label"] == "abnormal":
+        safety_reasons = []
+
+        if (
+            pd.notna(row["unknown_location_count"])
+            and row["unknown_location_count"] > 0
+        ):
+            safety_reasons.append("出現陌生地點")
+
+        if (
+            pd.notna(row["departure_hour"])
+            and row["departure_hour"] < LATE_NIGHT_HOUR
+        ):
+            safety_reasons.append("凌晨外出")
+
+        if safety_reasons:
+
+            reasons = safety_reasons
+            risk_level = "高風險"
+
+            notification_text = build_notification_text(
+                elder_id,
+                row["date"],
+                reasons,
+                risk_level,
+                consecutive_days
+            )
+
+        elif row["predicted_label"] == "abnormal":
             reasons = build_reasons(row, z_row, normal_stats)
             risk_level = classify_risk(row, z_row)
 
@@ -352,9 +394,15 @@ def _score_dataframe(
     result_dataframe["suppressed_risk_level"] = suppressed_level_list
     result_dataframe["suppressed_notification_text"] = suppressed_text_list
 
-    result_dataframe["prediction_correct"] = (
-        result_dataframe["expected_label"] == result_dataframe["predicted_label"]
-    )
+    if "expected_label" in result_dataframe.columns:
+        result_dataframe["prediction_correct"] = (
+            result_dataframe["expected_label"]
+            == result_dataframe["predicted_label"]
+        ).where(
+            result_dataframe["expected_label"].notna()
+        )
+    else:
+        result_dataframe["prediction_correct"] = pd.NA
 
     return result_dataframe
 
@@ -447,7 +495,17 @@ def _score_cold_start(elder_id: str, dataframe: pd.DataFrame, type_profile: dict
     result["reason"] = reasons
     result["notification_text"] = texts
     result["analysis_path"] = "cold_start_type_priority"
-    result["prediction_correct"] = result["expected_label"] == result["predicted_label"]
+    if "expected_label" in result.columns:
+        result["prediction_correct"] = (
+            result["expected_label"].notna()
+            & (
+                result["expected_label"]
+                == result["predicted_label"]
+            )
+        ).where(result["expected_label"].notna())
+    else:
+        result["prediction_correct"] = pd.NA
+    
     return result
 
 
@@ -598,7 +656,7 @@ def train_user_model(
         if type_profile is not None:
             from population_profiles import POPULATION_RANGES
 
-            primary_type = type_profile.get("primary_type")
+            primary_type = type_profile.get("type_profile", {} ).get("primary_type")
 
             # 主要生活型態尚未建立正式族群基準
             if primary_type not in POPULATION_RANGES:
