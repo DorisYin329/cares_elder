@@ -950,6 +950,84 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
             "elder": elder_json(updated)
         })
 
+    @app.patch("/api/elders/<code>/home")
+    @elder_auth
+    def elder_update_home(code):
+        """僅主要聯絡人可修改長者住家位置。"""
+
+        if not g.elder["is_primary"]:
+            return err("僅主要聯絡人可修改住家位置", 403)
+
+        b = request.get_json(silent=True)
+
+        if not isinstance(b, dict):
+            return err("資料格式錯誤", 400)
+
+        if set(b.keys()) != {"home_lat", "home_lng"}:
+            return err("請提供正確的住家座標", 400)
+
+        lat = b.get("home_lat")
+        lng = b.get("home_lng")
+
+        if (
+            not isinstance(lat, (int, float))
+            or isinstance(lat, bool)
+            or not -90 <= lat <= 90
+        ):
+            return err("住家緯度格式錯誤", 400)
+
+        if (
+            not isinstance(lng, (int, float))
+            or isinstance(lng, bool)
+            or not -180 <= lng <= 180
+        ):
+            return err("住家經度格式錯誤", 400)
+
+        d = db()
+
+        try:
+            d.execute("BEGIN IMMEDIATE")
+
+            result = d.execute("""
+                UPDATE elders
+                SET home_lat = ?,
+                    home_lng = ?
+                WHERE elder_id = ?
+                AND status = '使用中'
+                AND EXISTS (
+                    SELECT 1
+                    FROM family f
+                    WHERE f.elder_id = elders.elder_id
+                    AND f.member_id = ?
+                    AND f.is_primary = 1
+                )
+            """, (
+                lat,
+                lng,
+                g.elder["elder_id"],
+                g.member_id
+            ))
+
+            if result.rowcount != 1:
+                d.rollback()
+                return err("目前無權限修改住家位置", 403)
+
+            d.commit()
+
+        except Exception:
+            d.rollback()
+            raise
+
+        return jsonify({
+            "ok": True,
+            "message": "住家位置已更新",
+            "home": {
+                "lat": lat,
+                "lng": lng
+            }
+        })
+
+
     @app.post("/api/elders/<code>/invites")
     @elder_auth
     def invite_create(code):

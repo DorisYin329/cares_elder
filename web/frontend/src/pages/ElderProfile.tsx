@@ -1,12 +1,28 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Descriptions, Empty, Grid, Input, InputNumber, Select, Modal, Result, Spin, Tabs, Tag, message } from 'antd'
 import { ArrowLeftOutlined, EditOutlined } from '@ant-design/icons'
-import { CircleMarker, MapContainer, TileLayer, Tooltip } from 'react-leaflet'
+import { CircleMarker, MapContainer, TileLayer, Tooltip, useMapEvents} from 'react-leaflet'
+import { AddressSearch, FlyTo } from '../components/AddressSearch'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useElder } from '../context/ElderContext'
 import InterviewPanel from '../components/InterviewPanel'
 import DevicePanel from '../components/DevicePanel'
+
+function HomePicker({
+  onPick
+}: {
+  onPick: (lat: number, lng: number) => void
+}) {
+  useMapEvents({
+    click: e => onPick(
+      Math.round(e.latlng.lat * 1e5) / 1e5,
+      Math.round(e.latlng.lng * 1e5) / 1e5
+    )
+  })
+
+  return null
+}
 
 type Row = { id: string; name: string; age: number; gender: string; status: string; relationship: string; is_primary: boolean; family_count: number; intake_completed: boolean }
 
@@ -22,6 +38,20 @@ export default function ElderProfile() {
   const [row, setRow] = useState<Row | null | undefined>(undefined)     // undefined = 載入中、null = 找不到／無權限
   const [family, setFamily] = useState<any[] | null>(null)
   const [home, setHome] = useState<{ lat: number; lng: number } | null>(null)
+  // 住家位置編輯
+  const [editingHome, setEditingHome] = useState(false)
+  const [savingHome, setSavingHome] = useState(false)
+
+  const [editHome, setEditHome] = useState<{
+    lat: number
+    lng: number
+  } | null>(null)
+
+  const [homeFly, setHomeFly] = useState<{
+    lat: number
+    lng: number
+  } | null>(null)
+
 
   // 長者基本資料編輯
   const [editingProfile, setEditingProfile] = useState(false)
@@ -46,6 +76,9 @@ export default function ElderProfile() {
   }
   useEffect(() => {
     setEditingProfile(false)
+    setEditingHome(false)
+    setEditHome(null)
+    setHomeFly(null)
     load()
   }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -119,6 +152,61 @@ export default function ElderProfile() {
       message.error(e.message || '更新失敗，請稍後再試')
     } finally {
       setSavingProfile(false)
+    }
+  }
+
+  // 開始更改住家
+  const startEditHome = () => {
+    if (!row || !row.is_primary || row.status !== '使用中') return
+
+    setEditHome(home ? { ...home } : null)
+    setHomeFly(null)
+    setEditingHome(true)
+  }
+
+  // 取消更改
+  const cancelEditHome = () => {
+    setEditingHome(false)
+    setEditHome(null)
+    setHomeFly(null)
+  }
+
+  // 儲存新的住家位置
+  const saveHome = async () => {
+    if (
+      !row ||
+      !row.is_primary ||
+      row.status !== '使用中' ||
+      savingHome
+    ) return
+
+    if (!editHome) {
+      message.warning('請選擇新的住家位置')
+      return
+    }
+
+    setSavingHome(true)
+
+    try {
+      const r = await api(`/elders/${id}/home`, {
+        method: 'PATCH',
+        body: {
+          home_lat: editHome.lat,
+          home_lng: editHome.lng,
+        },
+      })
+
+      setHome(r.home)
+      setEditingHome(false)
+      setEditHome(null)
+      setHomeFly(null)
+
+      message.success('住家位置已更新')
+
+    } catch (e: any) {
+      message.error(e.message || '更新住家位置失敗')
+    } finally {
+      setSavingHome(false)
     }
   }
 
@@ -309,17 +397,185 @@ export default function ElderProfile() {
         )}
 
       </div>
-      <div className="cp-surface" style={{ padding: 'var(--cp-pad-card)' }}>
-        <h3 className="mt-0" style={{ fontSize: 'var(--cp-fs-section)' }}>住家位置</h3>
-        {home ? (
-          <div style={{ height: mobile ? 220 : 280, borderRadius: 10, overflow: 'hidden' }}>
-            <MapContainer center={[home.lat, home.lng]} zoom={16} scrollWheelZoom={false} style={{ height: '100%', width: '100%' }} aria-label={`${row.name}的住家位置`}>
-              <TileLayer attribution="&copy; OpenStreetMap" url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
-              <CircleMarker center={[home.lat, home.lng]} radius={9} pathOptions={{ color: '#437c5c', fillColor: '#559a73', fillOpacity: 0.9 }}><Tooltip permanent direction="top">住家</Tooltip></CircleMarker>
+            <div
+        className="cp-surface"
+        style={{ padding: 'var(--cp-pad-card)' }}
+      >
+        <div
+          className="flex items-center justify-between flex-wrap"
+          style={{ marginBottom: 16, gap: 12 }}
+        >
+          <h3
+            className="m-0"
+            style={{ fontSize: 'var(--cp-fs-section)' }}
+          >
+            住家位置
+          </h3>
+
+          {row.is_primary &&
+            row.status === '使用中' &&
+            !editingHome && (
+              <Button
+                icon={<EditOutlined />}
+                onClick={startEditHome}
+              >
+                更改住家
+              </Button>
+            )}
+        </div>
+
+        {editingHome ? (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              className="mb-3"
+              message="請選擇新的住家位置"
+              description="儲存後，系統將使用新的住家位置進行後續路徑分析。"
+            />
+
+            <AddressSearch
+              onPick={h => {
+                if (savingHome) return
+
+                setEditHome({
+                  lat: h.lat,
+                  lng: h.lng
+                })
+
+                setHomeFly({
+                  lat: h.lat,
+                  lng: h.lng
+                })
+              }}
+            />
+
+            <div
+              style={{
+                height: mobile ? 260 : 320,
+                borderRadius: 10,
+                overflow: 'hidden'
+              }}
+            >
+              <MapContainer
+                center={
+                  editHome
+                    ? [editHome.lat, editHome.lng]
+                    : [25.02, 121.48]
+                }
+                zoom={editHome ? 16 : 12}
+                style={{
+                  height: '100%',
+                  width: '100%'
+                }}
+              >
+                <TileLayer
+                  attribution="&copy; OpenStreetMap"
+                  url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                />
+
+                <HomePicker
+                  onPick={(lat, lng) => {
+                    if (!savingHome) {
+                      setEditHome({ lat, lng })
+                    }
+                  }}
+                />
+
+                <FlyTo target={homeFly} />
+
+                {editHome && (
+                  <CircleMarker
+                    center={[editHome.lat, editHome.lng]}
+                    radius={9}
+                    pathOptions={{
+                      color: '#437c5c',
+                      fillColor: '#559a73',
+                      fillOpacity: 0.9
+                    }}
+                  >
+                    <Tooltip permanent direction="top">
+                      新住家
+                    </Tooltip>
+                  </CircleMarker>
+                )}
+              </MapContainer>
+            </div>
+
+            <div className="text-gray-500 text-xs mt-2">
+              {editHome
+                ? `已選擇：${editHome.lat}, ${editHome.lng}（可再點地圖微調）`
+                : '請搜尋地址或在地圖上選擇住家位置'}
+            </div>
+
+            <div
+              className="flex justify-end"
+              style={{ gap: 8, marginTop: 16 }}
+            >
+              <Button
+                disabled={savingHome}
+                onClick={cancelEditHome}
+              >
+                取消
+              </Button>
+
+              <Button
+                type="primary"
+                loading={savingHome}
+                disabled={!editHome}
+                onClick={saveHome}
+              >
+                儲存變更
+              </Button>
+            </div>
+          </>
+        ) : home ? (
+          <div
+            style={{
+              height: mobile ? 220 : 280,
+              borderRadius: 10,
+              overflow: 'hidden'
+            }}
+          >
+            <MapContainer
+              key={`${home.lat}-${home.lng}`}
+              center={[home.lat, home.lng]}
+              zoom={16}
+              scrollWheelZoom={false}
+              style={{
+                height: '100%',
+                width: '100%'
+              }}
+              aria-label={`${row.name}的住家位置`}
+            >
+              <TileLayer
+                attribution="&copy; OpenStreetMap"
+                url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              />
+
+              <CircleMarker
+                center={[home.lat, home.lng]}
+                radius={9}
+                pathOptions={{
+                  color: '#437c5c',
+                  fillColor: '#559a73',
+                  fillOpacity: 0.9
+                }}
+              >
+                <Tooltip permanent direction="top">
+                  住家
+                </Tooltip>
+              </CircleMarker>
             </MapContainer>
           </div>
-        ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未設定住家位置" />}
+        ) : (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="尚未設定住家位置"
+          />
+        )}
       </div>
+      
       <div className="cp-surface" style={{ padding: 'var(--cp-pad-card)' }}>
         <h3 className="mt-0" style={{ fontSize: 'var(--cp-fs-section)' }}>家屬與長者的關係</h3>
         {!family ? <Spin /> : family.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有資料" /> : (
