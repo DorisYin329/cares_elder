@@ -16,9 +16,11 @@ def validate_daily(item):
 
     if item.get("experimental"):
         reasons.append("實驗性分析不可寫入正式每日特徵")
-        if item.get("feature_version") != ROUTE_FEATURE_VERSION:
-            reasons.append("特徵版本不符或缺少版本資訊")
+    if item.get("feature_version") != ROUTE_FEATURE_VERSION:
+        reasons.append("特徵版本不符或缺少版本資訊")
     quality = item.get("data_quality", {})
+    if not quality.get("full_day_observed"):
+        reasons.append("全天 GPS 觀測不足")
 
     if not quality.get("data_quality_passed"):
         reasons.extend(

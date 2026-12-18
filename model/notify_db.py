@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 from db_access import _uuid7, connect
+import math
 
 _NOW_SQL = "strftime('%Y-%m-%d %H:%M:%S', 'now', '+8 hours')"
 
@@ -126,19 +127,106 @@ def write_realtime_notifications(path: Path | None = None) -> dict:
 def _blank(v) -> bool:
     return v is None or (isinstance(v, float) and v != v) or v == ""
 
+def save_notification_places(conn, elder_id, date, places):
+
+    if not isinstance(places, list) or not places:
+        return 0
+
+    # 相同陌生地點只保留一筆
+    unique_places = {}
+
+    for place in places:
+
+        if not isinstance(place, dict):
+            continue
+
+        if place.get("type") != "陌生地點":
+            continue
+
+        name = place.get("name")
+        lat = place.get("lat")
+        lng = place.get("lng")
+
+        if not name:
+            continue
+
+        if (
+            type(lat) not in (int, float)
+            or type(lng) not in (int, float)
+            or not math.isfinite(lat)
+            or not math.isfinite(lng)
+        ):
+            continue
+
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            continue
+
+        if name not in unique_places:
+            unique_places[name] = place
+
+    notifications = conn.execute("""
+        SELECT notification_id
+        FROM notifications
+        WHERE elder_id = ?
+          AND date = ?
+          AND source = '批次'
+          AND status = '已發送'
+          AND correction_of IS NULL
+    """, (elder_id, date)).fetchall()
+
+    count = 0
+
+    for notification in notifications:
+
+        for place in unique_places.values():
+
+            conn.execute(f"""
+                INSERT INTO gps_notification_places (
+                    place_id,
+                    notification_id,
+                    place_name,
+                    lat,
+                    lng,
+                    start_time,
+                    end_time,
+                    stay_minutes,
+                    decision,
+                    created_at
+                )
+                VALUES (
+                    uuid7(), ?, ?, ?, ?, ?, ?, ?,
+                    '待確認', {_NOW_SQL}
+                )
+            """, (
+                notification["notification_id"],
+                place["name"],
+                place["lat"],
+                place["lng"],
+                place.get("start_time"),
+                place.get("end_time"),
+                place.get("stay_minutes")
+            ))
+
+            count += 1
+
+    return count
+
 
 def write_batch_notifications(df: pd.DataFrame, path: Path | None = None, replace: bool = False ,include_realtime: bool = True) -> dict:
     """依每日判斷結果寫入 notifications，回傳統計。df 欄位同 train.py 的結果表。"""
-    stats = {"即時通知": write_realtime_notifications(path
-             if include_realtime
-             else {}
-             )
+    stats = {
+        "即時通知": (
+            write_realtime_notifications(path)
+            if include_realtime
+            else {}
+        )
     }      # 先確保即時警示的通知已存在，更正通知才有原通知可指
     conn = connect(path)
     conn.create_function("uuid7", 0, _uuid7)
     code2id = dict(conn.execute("SELECT display_code, elder_id FROM elders"))
     stats.update({"天數_通知": 0, "天數_登記抑制": 0, "通知列數": 0, "已發送": 0, "已抑制": 0,
                   "略過_已存在": 0, "略過_有回饋保留": 0, "更正通知": 0, "略過_更正無原通知": 0})
+    stats["陌生地點列數"] = 0
     has_sup = "suppressed_risk_level" in df.columns
     try:
         for r in df.to_dict("records"):
@@ -199,8 +287,17 @@ def write_batch_notifications(df: pd.DataFrame, path: Path | None = None, replac
                     "alert_id": alert["alert_id"] if alert and r.get("realtime_alert_merged") else None,
                     "reschedule_id": reg["reschedule_id"] if reg and (r.get("registered_reschedule") in (True, 1, "True")) else None,
                     "suppress_member": suppress_member})
+
                 stats["通知列數"] += conn.total_changes - before
                 stats["天數_通知"] += 1
+
+                stats["陌生地點列數"] += save_notification_places(
+                    conn,
+                    elder_uuid,
+                    date,
+                    r.get("unknown_places")
+                )
+
         stats["已發送"] = conn.execute("SELECT count(*) FROM notifications WHERE source='批次' AND status='已發送'").fetchone()[0]
         stats["已抑制"] = conn.execute("SELECT count(*) FROM notifications WHERE source='批次' AND status='已抑制'").fetchone()[0]
     finally:

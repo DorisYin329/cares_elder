@@ -1,6 +1,7 @@
 import argparse
 import json
 import sqlite3
+import math
 
 from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
@@ -76,7 +77,13 @@ def notify_daily(
             stored = conn.execute("""
                 SELECT
                     r.*,
-                    f.feature_version
+                    f.feature_version,
+                    f.departure_hour,
+                    f.total_distance_km,
+                    f.max_stay_minutes,
+                    f.route_deviation_m,
+                    f.unknown_location_count,
+                    f.outdoor_duration_minutes
                 FROM daily_results AS r
 
                 JOIN elders AS e
@@ -105,6 +112,38 @@ def notify_daily(
                     "reason": "尚無已儲存的正式分析結果"
                 })
 
+                continue
+
+            feature_keys = (
+                "departure_hour",
+                "total_distance_km",
+                "max_stay_minutes",
+                "route_deviation_m",
+                "unknown_location_count",
+                "outdoor_duration_minutes"
+            )
+
+            features = item.get("features") or {}
+
+            try:
+                matched = all(
+                    math.isclose(
+                        float(stored[key]),
+                        float(features[key]),
+                        rel_tol=1e-9,
+                        abs_tol=1e-9
+                    )
+                    for key in feature_keys
+                )
+            except (KeyError, TypeError, ValueError):
+                matched = False
+
+            if not matched:
+                skipped.append({
+                    "elder_code": elder_code,
+                    "date": day,
+                    "reason": "分析特徵與正式 DB 紀錄不一致"
+                })
                 continue
 
             model = item.get("model_output") or {}
@@ -136,6 +175,30 @@ def notify_daily(
             row = dict(stored)
 
             row["elder_id"] = elder_code
+
+            # 保留此次分析發現的陌生地點
+            row["unknown_places"] = []
+
+            if (
+                stored["predicted_label"] == "abnormal"
+                and (stored["unknown_location_count"] or 0) > 0
+                and item["features"].get("unknown_location_count")
+                    == stored["unknown_location_count"]
+            ):
+                places = [
+                    p for p in item.get("visited_places", [])
+                    if isinstance(p, dict)
+                    and p.get("type") == "陌生地點"
+                ]
+
+                names = {
+                    p.get("name") for p in places
+                    if p.get("name")
+                }
+
+                if len(names) == stored["unknown_location_count"]:
+                    row["unknown_places"] = places
+
 
             # 保留原本家屬登記抑制所需欄位
             row["suppressed_risk_level"] = model.get(

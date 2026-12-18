@@ -591,22 +591,104 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
     @app.get("/api/notifications")
     @auth
     def notifs():
+
         eid = request.args.get("elder_id")
-        sql = """select n.notification_id,e.display_code elder_id,e.display_name elder_name,n.date,n.source,n.risk_level,n.status,n.message,n.sent_at,n.read_at,n.correction_of,n.alert_id
-            from notifications n join elders e on e.elder_id=n.elder_id join family f on f.elder_id=n.elder_id and f.member_id=n.member_id
-            where n.member_id=? and n.status='已發送'"""
+
+        sql = """
+            SELECT
+                n.notification_id,
+                e.display_code elder_id,
+                e.display_name elder_name,
+                n.date,
+                n.source,
+                n.risk_level,
+                n.status,
+                n.message,
+                n.sent_at,
+                n.read_at,
+                n.correction_of,
+                n.alert_id,
+                f.is_primary,
+                e.status AS elder_status
+            FROM notifications n
+            JOIN elders e
+                ON e.elder_id = n.elder_id
+            JOIN family f
+                ON f.elder_id = n.elder_id
+                AND f.member_id = n.member_id
+            WHERE n.member_id = ?
+              AND n.status = '已發送'
+        """
+
         args = [g.member_id]
-        if eid: sql += " and e.display_code=?"; args.append(eid)
-        try: lim = max(1, min(int(request.args.get("limit", 200)), 200))
-        except ValueError: lim = 200
-        sql += " order by n.date desc, coalesce(n.sent_at,n.created_at) desc limit ?"; args.append(lim)
+
+        if eid:
+            sql += " AND e.display_code = ?"
+            args.append(eid)
+
+        try:
+            lim = max(
+                1,
+                min(int(request.args.get("limit", 200)), 200)
+            )
+        except ValueError:
+            lim = 200
+
+        sql += """
+            ORDER BY n.date DESC,
+                     COALESCE(n.sent_at, n.created_at) DESC
+            LIMIT ?
+        """
+
+        args.append(lim)
+
         rows = db().execute(sql, args).fetchall()
+
         items = []
-        for r in rows:   # brief／kind：依原始通知文字擷取的白話重點（規則轉換，不呼叫 LLM）；其餘欄位維持原樣
+
+        for r in rows:
+
             j = recent_json(r, r["elder_name"])
-            items.append({**dict(r), "message": j["message"], "brief": j["brief"], "kind": j["kind"]})
-        return jsonify({"items": items, "unread_count": sum(1 for r in rows if r["read_at"] is None),
-                        "sending_is_simulated": True, **meta()})
+
+            places = db().execute("""
+                SELECT
+                    place_id,
+                    place_name,
+                    lat,
+                    lng,
+                    start_time,
+                    end_time,
+                    stay_minutes,
+                    decision,
+                    confirmed_name
+                FROM gps_notification_places
+                WHERE notification_id = ?
+                ORDER BY start_time
+            """, (r["notification_id"],)).fetchall()
+
+            items.append({
+                **dict(r),
+                "message": j["message"],
+                "brief": j["brief"],
+                "kind": j["kind"],
+                "unknown_places": [
+                    dict(p) for p in places
+                ],
+                "can_confirm_places": (
+                    bool(r["is_primary"])
+                    and r["elder_status"] == "使用中"
+                )
+            })
+
+        return jsonify({
+            "items": items,
+            "unread_count": sum(
+                1 for r in rows
+                if r["read_at"] is None
+            ),
+            "sending_is_simulated": True,
+            **meta()
+        })
 
     @app.post("/api/notifications/read-all")
     @auth
@@ -627,6 +709,187 @@ def create_app(db_path=None, mode=None, env=None, geocoder=None, intake_caller=N
         rows = db().execute("""select e.display_code id,e.display_name name,count(*) n from notifications n join elders e on e.elder_id=n.elder_id
             join family f on f.elder_id=n.elder_id and f.member_id=n.member_id where n.member_id=? and n.status='已發送' and n.read_at is null group by 1,2""", (g.member_id,)).fetchall()
         return jsonify({"total": sum(r["n"] for r in rows), "by_elder": [dict(r) for r in rows]})
+
+    @app.post("/api/notifications/<nid>/places/<pid>/confirm")
+    @auth
+    def confirm_notification_place(nid, pid):
+
+        import math
+
+        b = request.get_json(silent=True)
+
+        if not isinstance(b, dict):
+            return err("資料格式錯誤", 400)
+
+        decision = b.get("decision")
+        name = b.get("name", "")
+
+        if decision not in ("familiar", "unfamiliar"):
+            return err("確認選項錯誤", 400)
+
+        if decision == "familiar":
+            if not isinstance(name, str):
+                return err("地點名稱格式錯誤", 400)
+
+            name = name.strip()
+
+            if not name or len(name) > 20:
+                return err("地點名稱需為 1～20 個字", 400)
+
+        d = db()
+
+        try:
+            d.execute("BEGIN IMMEDIATE")
+
+            row = d.execute("""
+                SELECT
+                    p.*,
+                    n.elder_id,
+                    e.known_places,
+                    f.is_primary
+                FROM gps_notification_places p
+                JOIN notifications n
+                    ON n.notification_id = p.notification_id
+                JOIN elders e
+                    ON e.elder_id = n.elder_id
+                JOIN family f
+                    ON f.elder_id = n.elder_id
+                    AND f.member_id = n.member_id
+                WHERE p.place_id = ?
+                  AND p.notification_id = ?
+                  AND n.member_id = ?
+                  AND n.status = '已發送'
+                  AND e.status = '使用中'
+            """, (pid, nid, g.member_id)).fetchone()
+
+            if row is None:
+                d.rollback()
+                return err("找不到此通知地點", 404)
+
+            if not row["is_primary"]:
+                d.rollback()
+                return err("僅主要聯絡人可以確認地點", 403)
+
+            if row["decision"] != "待確認":
+                d.rollback()
+
+                return jsonify({
+                    "ok": True,
+                    "status": "already_confirmed",
+                    "decision": row["decision"],
+                    "confirmed_name": row["confirmed_name"]
+                })
+
+            confirmed_name = None
+
+            if decision == "familiar":
+
+                places = json.loads(
+                    row["known_places"] or "[]"
+                )
+
+                if not isinstance(places, list):
+                    d.rollback()
+                    return err("熟悉地點資料格式錯誤", 409)
+
+                lat = float(row["lat"])
+                lng = float(row["lng"])
+
+                # 150 公尺內視為既有熟悉地點
+                for old in places:
+
+                    lat1 = math.radians(float(old["lat"]))
+                    lat2 = math.radians(lat)
+
+                    dlat = lat2 - lat1
+                    dlng = math.radians(
+                        lng - float(old["lng"])
+                    )
+
+                    a = (
+                        math.sin(dlat / 2) ** 2
+                        + math.cos(lat1)
+                        * math.cos(lat2)
+                        * math.sin(dlng / 2) ** 2
+                    )
+
+                    distance = (
+                        6371000 * 2
+                        * math.asin(
+                            math.sqrt(
+                                min(1.0, max(0.0, a))
+                            )
+                        )
+                    )
+
+                    if distance <= 150:
+                        confirmed_name = old["name"]
+                        break
+
+                # 沒有重複才新增
+                if confirmed_name is None:
+
+                    if len(places) >= 30:
+                        d.rollback()
+                        return err("熟悉地點最多 30 個", 400)
+
+                    places.append({
+                        "name": name,
+                        "lat": lat,
+                        "lng": lng,
+                        "source": "notification"
+                    })
+
+                    d.execute("""
+                        UPDATE elders
+                        SET known_places = ?
+                        WHERE elder_id = ?
+                    """, (
+                        json.dumps(
+                            places,
+                            ensure_ascii=False
+                        ),
+                        row["elder_id"]
+                    ))
+
+                    confirmed_name = name
+
+                final_decision = "已設為熟悉地點"
+
+            else:
+                final_decision = "維持陌生地點"
+
+            # 保存家屬確認紀錄
+            d.execute("""
+                UPDATE gps_notification_places
+                SET decision = ?,
+                    confirmed_name = ?,
+                    confirmed_by = ?,
+                    confirmed_at = ?
+                WHERE place_id = ?
+            """, (
+                final_decision,
+                confirmed_name,
+                g.member_id,
+                now(),
+                pid
+            ))
+
+            d.commit()
+
+            return jsonify({
+                "ok": True,
+                "decision": final_decision,
+                "confirmed_name": confirmed_name
+            })
+
+        except (ValueError, TypeError, KeyError):
+            d.rollback()
+            return err("熟悉地點資料格式錯誤", 409)
+
+        except Exception:
+            d.rollback()
+            raise
 
     @app.post("/api/notifications/<nid>/read")
     @auth

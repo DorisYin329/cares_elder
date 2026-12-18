@@ -108,6 +108,75 @@ def apply_analysis_status(conn: sqlite3.Connection) -> bool:
     finally:
         conn.execute("PRAGMA foreign_keys = ON")
 
+def apply_gps_migrations(conn: sqlite3.Connection) -> list:
+
+    applied = []
+
+    try:
+        sql = "\n".join(
+            (HERE / filename).read_text(encoding="utf-8-sig")
+            for filename in (
+                "005_daily_normal_confirmations.sql",
+                "006_gps_route_confirmations.sql",
+                "009_gps_notification_places.sql"
+            )
+        )
+
+        conn.executescript("BEGIN IMMEDIATE;\n" + sql)
+
+        applied.extend(["005", "006", "009"])
+
+        # 007：避免重複新增 feature_version
+        columns = {
+            r[1]
+            for r in conn.execute(
+                "PRAGMA table_info(daily_features)"
+            )
+        }
+
+        if "feature_version" not in columns:
+
+            conn.execute(
+                (HERE / "007_daily_feature_version.sql")
+                .read_text(encoding="utf-8-sig")
+            )
+
+            applied.append("007")
+
+        # 008：GPS 每日觀測特徵
+        conn.execute(
+            (HERE / "008_gps_daily_observations.sql")
+            .read_text(encoding="utf-8-sig")
+        )
+
+        applied.append("008")
+
+        integrity = conn.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()[0]
+
+        if integrity != "ok":
+            raise RuntimeError(
+                f"資料庫完整性檢查失敗：{integrity}"
+            )
+
+        fk_errors = conn.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall()
+
+        if fk_errors:
+            raise RuntimeError(
+                f"資料庫外鍵檢查失敗：{fk_errors}"
+            )
+
+        conn.commit()
+
+        return applied
+
+    except Exception:
+        conn.rollback()
+        raise
+
 
 def apply(db_path: str, backup: bool = False) -> dict:
     p = Path(db_path)
@@ -128,13 +197,22 @@ def apply(db_path: str, backup: bool = False) -> dict:
                 added.append(name)
         conn.executescript((HERE / "001_accounts.sql").read_text(encoding="utf-8"))
         conn.executescript((HERE / "002_weekly_summaries.sql").read_text(encoding="utf-8"))
+
         conn.executescript((HERE / "003_devices.sql").read_text(encoding="utf-8"))
         conn.commit()
+
+        # Migration 004：每日分析狀態
+        analysis_migrated = apply_analysis_status(conn)
+
+        # Migration 005～009：真實 GPS 分析
+        gps_migrations = apply_gps_migrations(conn)
+
         integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
         fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+
     finally:
         conn.close()
-    return {"added_columns": added, "integrity": integrity, "foreign_key_errors": fk, "backup": str(bak) if bak else None}
+    return {"added_columns": added, "analysis_migrated": analysis_migrated, "gps_migrations": gps_migrations, "integrity": integrity, "foreign_key_errors": fk, "backup": str(bak) if bak else None}
 
 
 if __name__ == "__main__":

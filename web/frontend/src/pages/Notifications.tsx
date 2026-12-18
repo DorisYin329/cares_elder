@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Alert, Button, Card, Empty, Grid, Select, Tag, message } from 'antd'
+import { Alert, Button, Card, Empty, Grid, Input, Select, Tag, message } from 'antd'
 import { CheckCircleOutlined, DownOutlined, WarningOutlined } from '@ant-design/icons'
 import { api } from '../api'
 import { useElder } from '../context/ElderContext'
@@ -11,7 +11,23 @@ import { fmtDate as fd, fmtDateTime } from '../utils/format'
 import NotifFeedback, { type Fb } from '../components/NotifFeedback'
 import { MissedModal, RecordsDrawer } from '../components/FeedbackDialogs'
 
-type Notif = { notification_id: string; elder_id: string; elder_name: string; date: string; source: string; risk_level: string; sent_at: string | null; read_at: string | null; correction_of: string | null; alert_id: string | null; message: string | null; kind: string; brief: string | null }
+type UnknownPlace = {
+  place_id: string
+  place_name: string
+  lat: number
+  lng: number
+  start_time: string | null
+  end_time: string | null
+  stay_minutes: number | null
+  decision: '待確認' | '已設為熟悉地點' | '維持陌生地點'
+  confirmed_name: string | null
+}
+
+
+type Notif = { notification_id: string; elder_id: string; elder_name: string; date: string; source: string; risk_level: string; sent_at: string | null; read_at: string | null; correction_of: string | null; alert_id: string | null; message: string | null; kind: string; brief: string | null
+  unknown_places?: UnknownPlace[]
+  can_confirm_places?: boolean
+}
 
 // 後端事件類型（批次／即時／更正）→ 家屬看得懂的名稱；只改顯示，不改後端欄位
 const KIND_LABEL: Record<string, { text: string; color: string }> = {
@@ -29,7 +45,157 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   return <div style={{ marginTop: 14 }}><div style={{ fontSize: 12, color: '#8c8c8c', marginBottom: 4, letterSpacing: 1 }}>{title}</div>{children}</div>
 }
 
-function Detail({ n, fb, onFeedback }: { n: Notif; fb?: Fb; onFeedback: (v: string, c: string) => Promise<void> }) {
+function UnknownPlaceCard({
+  n,
+  place,
+  onDone
+}: {
+  n: Notif
+  place: UnknownPlace
+  onDone: () => Promise<void>
+}) {
+
+  const [name, setName] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const confirm = async (
+    decision: 'familiar' | 'unfamiliar'
+  ) => {
+
+    if (decision === 'familiar' && !name.trim()) {
+      message.warning('請輸入地點名稱')
+      return
+    }
+
+    setSaving(true)
+
+    try {
+
+      const result = await api(
+        `/notifications/${n.notification_id}/places/${place.place_id}/confirm`,
+        {
+          method: 'POST',
+          body: {
+            decision,
+            name: name.trim()
+          }
+        }
+      )
+
+      message.success(
+        result.decision === '已設為熟悉地點'
+          ? `已確認熟悉地點：${result.confirmed_name}`
+          : '已保留為陌生地點'
+      )
+
+      await onDone()
+
+    } catch (e: any) {
+
+      message.error(e.message || '地點確認失敗')
+
+    } finally {
+
+      setSaving(false)
+
+    }
+  }
+
+  return (
+    <div style={{
+      border: '1px solid #e3ede7',
+      background: '#f7faf8',
+      borderRadius: 10,
+      padding: 12
+    }}>
+
+      <div style={{ fontWeight: 600 }}>
+        {place.place_name}
+      </div>
+
+      {place.start_time && (
+        <div>
+          抵達時間：{fmtDateTime(place.start_time)}
+        </div>
+      )}
+
+      {place.stay_minutes !== null && (
+        <div>停留時間：{place.stay_minutes} 分鐘</div>
+      )}
+
+      <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+        座標：{place.lat.toFixed(5)}, {place.lng.toFixed(5)}
+      </div>
+
+      {place.decision === '待確認' ? (
+
+        n.can_confirm_places ? (
+
+          <div style={{ marginTop: 10 }}>
+
+            <Input
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="輸入熟悉地點名稱"
+              maxLength={20}
+              disabled={saving}
+            />
+
+            <div style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+              marginTop: 8
+            }}>
+
+              <Button
+                type="primary"
+                loading={saving}
+                disabled={!name.trim()}
+                onClick={() => confirm('familiar')}
+              >
+                設為熟悉地點
+              </Button>
+
+              <Button
+                disabled={saving}
+                onClick={() => confirm('unfamiliar')}
+              >
+                維持陌生地點
+              </Button>
+
+            </div>
+
+          </div>
+
+        ) : (
+          <Tag>待主要聯絡人確認</Tag>
+        )
+
+      ) : (
+
+        <Tag
+          color={
+            place.decision === '已設為熟悉地點'
+              ? 'green'
+              : 'orange'
+          }
+          style={{ marginTop: 8 }}
+        >
+          {place.decision}
+          {place.confirmed_name
+            ? `：${place.confirmed_name}`
+            : ''}
+        </Tag>
+
+      )}
+
+    </div>
+  )
+}
+
+
+function Detail({ n, fb, onFeedback, onPlaceChanged }: { n: Notif; fb?: Fb; onFeedback: (v: string, c: string) => Promise<void> ; onPlaceChanged: () => Promise<void> }) {
   const d = useMemo(() => parseDetail(n.message, n.kind), [n.message, n.kind])
   const raw = (n.message ?? '').trim()
   const kind = KIND_LABEL[n.kind] ?? { text: n.source, color: 'default' }
@@ -54,6 +220,21 @@ function Detail({ n, fb, onFeedback }: { n: Notif; fb?: Fb; onFeedback: (v: stri
         </Section>)}
       {d.relation && <Section title={n.kind === 'correction' ? '更正說明' : '即時警示與每日分析的關聯'}><div style={{ whiteSpace: 'pre-wrap' }}>{d.relation}</div></Section>}
       {d.notes.length > 0 && <Section title="補充說明"><ul className="m-0" style={{ paddingInlineStart: 18 }}>{d.notes.map((x, i) => <li key={i}>{x}</li>)}</ul></Section>}
+      {(n.unknown_places?.length ?? 0) > 0 && (
+        <Section title="陌生地點確認">
+          <div className="flex flex-col gap-2">
+            {n.unknown_places?.map(place => (
+              <UnknownPlaceCard
+                key={place.place_id}
+                n={n}
+                place={place}
+                onDone={onPlaceChanged}
+              />
+            ))}
+          </div>
+        </Section>
+      )}
+
       <Section title="通知資訊">
         <div className="text-gray-500" style={{ fontSize: 13 }}>
           {kind.text}・{fmtDate(n.date)}{timeOf(n) ? ` ${timeOf(n)}` : ''}・{n.elder_name}
@@ -67,7 +248,7 @@ function Detail({ n, fb, onFeedback }: { n: Notif; fb?: Fb; onFeedback: (v: stri
   )
 }
 
-function Item({ n, open, focused, mobile, fb, onToggle, onFeedback }: { n: Notif; open: boolean; focused: boolean; mobile: boolean; fb?: Fb; onToggle: () => void; onFeedback: (v: string, c: string) => Promise<void> }) {
+function Item({ n, open, focused, mobile, fb, onToggle, onFeedback, onPlaceChanged }: { n: Notif; open: boolean; focused: boolean; mobile: boolean; fb?: Fb; onToggle: () => void; onFeedback: (v: string, c: string) => Promise<void>; onPlaceChanged: () => Promise<void> }) {
   const st = riskStyle(n.risk_level), read = !!n.read_at
   const kind = KIND_LABEL[n.kind] ?? { text: n.source, color: 'default' }
   const Ic = st.ok ? CheckCircleOutlined : WarningOutlined
@@ -94,7 +275,7 @@ function Item({ n, open, focused, mobile, fb, onToggle, onFeedback }: { n: Notif
           : !mobile && <span className="shrink-0" style={{ fontSize: 12 }}>已讀</span>}
         <DownOutlined aria-hidden className="shrink-0" style={{ fontSize: 12, color: read ? '#b3b9b4' : '#8c8c8c', transition: 'transform .2s', transform: open ? 'rotate(180deg)' : 'none' }} />
       </div>
-      {open && <Detail n={n} fb={fb} onFeedback={onFeedback} />}
+      {open && <Detail n={n} fb={fb} onFeedback={onFeedback}  onPlaceChanged={onPlaceChanged}/>}
     </div>
   )
 }
@@ -191,7 +372,7 @@ export default function Notifications() {
         items.length === 0 ? <Empty className="mt-4" description="沒有異常通知" /> : (
           <div className="flex flex-col mt-3" style={{ gap: 'var(--cp-gap-card)' }}>
             <div style={{ fontSize: 'var(--cp-fs-aux)', color: '#8c8c8c' }}>共 {items.length} 則{unread > 0 ? `・${unread} 則未讀` : '・全部已讀'}</div>
-            {items.map(n => <Item key={n.notification_id} n={n} open={open.has(n.notification_id)} focused={focus === n.notification_id} mobile={mobile} fb={fbOf.get(n.notification_id)} onToggle={() => toggle(n)} onFeedback={(v, c) => sendFb(n, v, c)} />)}
+            {items.map(n => <Item key={n.notification_id} n={n} open={open.has(n.notification_id)} focused={focus === n.notification_id} mobile={mobile} fb={fbOf.get(n.notification_id)} onToggle={() => toggle(n)} onFeedback={(v, c) => sendFb(n, v, c)}  onPlaceChanged={load}/>)}
           </div>))}
       </Card>
     </div>

@@ -49,20 +49,22 @@ def analyze_daily(
     db_path,
     target_date,
     reference_dates=None,
-    experimental=False
+    experimental=False,
+    daily_items=None
 ):
 
     path = Path(db_path).resolve(strict=True)
 
     target = date.fromisoformat(target_date)
 
-    daily_items = run(
-        path,
-        target_date,
-        reference_dates or [],
-        [],
-        experimental
-    )
+    if daily_items is None:
+        daily_items = run(
+            path,
+            target_date,
+            reference_dates or [],
+            [],
+            experimental
+        )
 
     conn = sqlite3.connect(
         path.as_uri() + "?mode=ro",
@@ -176,6 +178,7 @@ def analyze_daily(
 
                 "features": item["features"],
                 "observed_features": item["observed_features"],
+                "visited_places": item.get("visited_places") or [],
 
                 "analysis_status": "observing",
                 "analysis_path": None,
